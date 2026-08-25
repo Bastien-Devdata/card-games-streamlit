@@ -1,0 +1,71 @@
+/* Font & layout */
+html, body, [class*="css"] {
+  font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+}
+
+/* Green felt background */
+section.main {
+  background: radial-gradient(ellipse at center, #0b5 0%, #073 80%);
+  min-height: 100vh;
+}
+
+/* Header */
+.game-header {
+  font-size: 28px;
+  font-weight: 700;
+  color: #fff;
+  background: rgba(0,0,0,0.25);
+  padding: 10px 16px;
+  border-radius: 12px;
+  display: inline-block;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+}
+
+/* Cards */
+.card {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 78px;
+  border-radius: 8px;
+  background: #fff;
+  border: 2px solid #222;
+  font-size: 24px;
+  font-weight: 700;
+  margin: 6px;
+  box-shadow: 0 8px 18px rgba(0,0,0,0.25);
+}
+.card.red { color: #c31432; }
+.card.black { color: #1b1b1b; }
+.card.back {
+  background: repeating-linear-gradient(
+    45deg,
+    #d22, #d22 6px,
+    #fff 6px, #fff 12px
+  );
+  color: #d22;
+}
+
+/* Stats */
+.stats-box {
+  background: rgba(255,255,255,0.85);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin: 6px 0 12px;
+  border: 1px solid rgba(0,0,0,0.1);
+}
+.stats-title {
+  font-weight: 700; margin-bottom: 8px;
+}
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+/* Buttons */
+button[kind="primary"] {
+  background: linear-gradient(180deg, #1f8b4c, #166a39);
+  border: none;
+}
