@@ -1,3 +1,4 @@
+```python
 import os
 import sys
 from datetime import datetime
@@ -120,7 +121,6 @@ with st.sidebar:
         )
 
         if ss.war_mode != previous_mode:
-            # On évite de modifier les règles d'une partie en cours
             if ss.game_state is not None:
                 st.warning(
                     "Le nouveau mode sera appliqué à la prochaine partie."
@@ -206,15 +206,15 @@ with c1:
         type="primary",
         use_container_width=True
     ):
-        settings = None
-
         if ss.selected_game == "Bataille":
             settings = {
                 "mode": ss.war_mode,
                 "limit": ss.war_limit,
             }
+            ss.game_state = game.start(settings)
+        else:
+            ss.game_state = game.start()
 
-        ss.game_state = game.start(settings)
         ss.started_at = datetime.utcnow().isoformat()
         ss.aborted = False
         ss.counted = False
@@ -287,15 +287,15 @@ else:
             st.warning("➖ Égalité.")
 
         if st.button("↩️ Rejouer"):
-            settings = None
-
             if ss.selected_game == "Bataille":
                 settings = {
                     "mode": ss.war_mode,
                     "limit": ss.war_limit,
                 }
+                ss.game_state = game.start(settings)
+            else:
+                ss.game_state = game.start()
 
-            ss.game_state = game.start(settings)
             ss.started_at = datetime.utcnow().isoformat()
             ss.aborted = False
             ss.counted = False
@@ -303,3 +303,4 @@ else:
             st.rerun()
     else:
         ss.game_state = new_state
+```
