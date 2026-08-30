@@ -1,4 +1,3 @@
-```python
 import os
 import sys
 from datetime import datetime
@@ -303,4 +302,3 @@ else:
             st.rerun()
     else:
         ss.game_state = new_state
-```
