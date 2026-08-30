@@ -1,78 +1,161 @@
-# app.py
 import os
 import sys
 from datetime import datetime
+
 import streamlit as st
 
-# ---------- Compat / chemins ----------
-# Polyfill rerun (Streamlit récent a st.rerun, anciens ont experimental_rerun)
+# ---------- Compatibilité Streamlit ----------
 if not hasattr(st, "rerun") and hasattr(st, "experimental_rerun"):
-    st.rerun = st.experimental_rerun  # type: ignore[attr-defined]
+    st.rerun = st.experimental_rerun
 
-# S'assurer que le dossier du projet est dans sys.path (import des packages locaux)
+# ---------- Chemins ----------
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-# ---------- Imports internes ----------
+# ---------- Imports ----------
 from games.registry import load_games, GAMES
 from storage.stats import StatsStore
 from ui.components import inject_theme, game_header, stats_box
 
-# ---------- Config page ----------
-st.set_page_config(page_title="Jeux de cartes", page_icon="🃏", layout="wide")
+# ---------- Configuration ----------
+st.set_page_config(
+    page_title="Jeux de cartes",
+    page_icon="🃏",
+    layout="wide"
+)
 
-# ---------- Thème ----------
 inject_theme()
 
-# ---------- Persistance stats ----------
+# ---------- Statistiques ----------
 os.makedirs(os.path.join(BASE_DIR, "data"), exist_ok=True)
-STORE = StatsStore(os.path.join(BASE_DIR, "data", "stats.db"))
 
-# ---------- Charger dynamiquement les jeux ----------
-load_games()  # instancie GAMES à partir des fichiers du dossier games/
+STORE = StatsStore(
+    os.path.join(BASE_DIR, "data", "stats.db")
+)
 
-# ---------- Session state ----------
+# ---------- Jeux ----------
+load_games()
+
+# ---------- Session State ----------
 ss = st.session_state
+
 ss.setdefault("player_name", "Anonyme")
-ss.setdefault("selected_game", (sorted(GAMES.keys())[0] if GAMES else None))
+ss.setdefault(
+    "selected_game",
+    sorted(GAMES.keys())[0] if GAMES else None
+)
 ss.setdefault("game_state", None)
 ss.setdefault("started_at", None)
 ss.setdefault("aborted", False)
-ss.setdefault("counted", False)         # éviter de compter deux fois la même partie
-ss.setdefault("show_rules", False)      # état de l'expander "Règles"
+ss.setdefault("counted", False)
+ss.setdefault("show_rules", False)
 
-# ---------- Sidebar : joueur & navigation ----------
+ss.setdefault(
+    "war_mode",
+    "Classique : toutes les cartes"
+)
+ss.setdefault("war_limit", 20)
+
+# ---------- Sidebar ----------
 with st.sidebar:
     st.markdown("## 👤 Joueur")
-    ss.player_name = st.text_input("Nom", ss.player_name, max_chars=32)
+
+    ss.player_name = st.text_input(
+        "Nom",
+        ss.player_name,
+        max_chars=32
+    )
+
     st.divider()
 
     st.markdown("## 🎮 Choisir un jeu")
+
     if not GAMES:
         st.error("Aucun jeu trouvé dans le dossier `games/`.")
-    else:
-        options = sorted(GAMES.keys())
-        current_index = options.index(ss.selected_game) if ss.selected_game in options else 0
-        selected = st.selectbox("Jeu", options, index=current_index)
-        if selected != ss.selected_game:
-            # Changement de jeu : on réinitialise l'état et on relance
-            ss.selected_game = selected
-            ss.game_state = None
-            ss.started_at = None
-            ss.aborted = False
-            ss.counted = False
-            ss.show_rules = False
-            st.rerun()
+        st.stop()
+
+    options = sorted(GAMES.keys())
+
+    current_index = (
+        options.index(ss.selected_game)
+        if ss.selected_game in options
+        else 0
+    )
+
+    selected = st.selectbox(
+        "Jeu",
+        options,
+        index=current_index
+    )
+
+    if selected != ss.selected_game:
+        ss.selected_game = selected
+        ss.game_state = None
+        ss.started_at = None
+        ss.aborted = False
+        ss.counted = False
+        ss.show_rules = False
+        st.rerun()
+
+    # ---------- Modes de victoire pour Bataille ----------
+    if ss.selected_game == "Bataille":
+        st.divider()
+        st.markdown("## 🏆 Mode de victoire")
+
+        modes = [
+            "Classique : toutes les cartes",
+            "Plus de cartes après un nombre de plis",
+            "Score à atteindre",
+            "Premier à gagner X plis",
+        ]
+
+        previous_mode = ss.war_mode
+
+        ss.war_mode = st.selectbox(
+            "Choisir le mode",
+            modes,
+            index=modes.index(ss.war_mode)
+        )
+
+        if ss.war_mode != previous_mode:
+            # On évite de modifier les règles d'une partie en cours
+            if ss.game_state is not None:
+                st.warning(
+                    "Le nouveau mode sera appliqué à la prochaine partie."
+                )
+            else:
+                ss.war_limit = 20
+
+        if ss.war_mode != "Classique : toutes les cartes":
+            ss.war_limit = st.number_input(
+                "Objectif",
+                min_value=1,
+                value=int(ss.war_limit),
+                step=1
+            )
 
     st.divider()
+
     st.markdown("## 📈 Stats globales")
-    all_stats = STORE.get_all_stats_for_player(ss.player_name)
+
+    all_stats = STORE.get_all_stats_for_player(
+        ss.player_name
+    )
+
     if all_stats:
         for row in all_stats:
-            stats_box(row["game"], row["wins"], row["losses"], row.get("pushes", 0))
+            stats_box(
+                row["game"],
+                row["wins"],
+                row["losses"],
+                row.get("pushes", 0)
+            )
     else:
-        st.caption("Aucune partie enregistrée pour ce joueur.")
+        st.caption(
+            "Aucune partie enregistrée pour ce joueur."
+        )
 
 # ---------- Corps principal ----------
 if not ss.selected_game:
@@ -80,36 +163,73 @@ if not ss.selected_game:
 
 game = GAMES[ss.selected_game]
 
-# Header + bouton Règles
+# ---------- Header ----------
 col1, col2 = st.columns([3, 1])
+
 with col1:
     game_header(game.name)
+
 with col2:
-    if st.button("📜 Règles", key="show_rules_btn", type="secondary", use_container_width=True):
+    if st.button(
+        "📜 Règles",
+        key="show_rules_btn",
+        type="secondary",
+        use_container_width=True
+    ):
         ss.show_rules = True
-        st.rerun()  # ouverture immédiate
+        st.rerun()
 
-# Expander des règles (ouvert/fermé via bouton)
+# ---------- Règles ----------
 if ss.get("show_rules", False):
-    with st.expander(f"Règles — {game.name}", expanded=True):
-        st.markdown(game.rules_md(), unsafe_allow_html=True)
-        if st.button("Fermer les règles", key="close_rules_btn"):
-            ss.show_rules = False
-            st.rerun()  # fermeture immédiate
+    with st.expander(
+        f"Règles — {game.name}",
+        expanded=True
+    ):
+        st.markdown(
+            game.rules_md(),
+            unsafe_allow_html=True
+        )
 
-# Barre d'actions : Nouvelle / Abandon
+        if st.button(
+            "Fermer les règles",
+            key="close_rules_btn"
+        ):
+            ss.show_rules = False
+            st.rerun()
+
+# ---------- Actions ----------
 c1, c2, _ = st.columns([1, 1, 6])
+
 with c1:
-    if st.button("🆕 Nouvelle partie", type="primary", use_container_width=True):
-        ss.game_state = game.start()
+    if st.button(
+        "🆕 Nouvelle partie",
+        type="primary",
+        use_container_width=True
+    ):
+        settings = None
+
+        if ss.selected_game == "Bataille":
+            settings = {
+                "mode": ss.war_mode,
+                "limit": ss.war_limit,
+            }
+
+        ss.game_state = game.start(settings)
         ss.started_at = datetime.utcnow().isoformat()
         ss.aborted = False
         ss.counted = False
-        st.toast("Nouvelle partie démarrée", icon="🎲")
+
+        st.toast(
+            "Nouvelle partie démarrée",
+            icon="🎲"
+        )
+
 with c2:
-    if st.button("⏹️ Abandonner", use_container_width=True):
+    if st.button(
+        "⏹️ Abandonner",
+        use_container_width=True
+    ):
         if ss.game_state is not None and not ss.counted:
-            # On journalise l'abandon, sans impacter les agrégats (stats)
             STORE.log_game(
                 game=game.name,
                 player=ss.player_name,
@@ -118,26 +238,36 @@ with c2:
                 ended_at=datetime.utcnow().isoformat(),
                 aborted=True,
             )
+
         ss.game_state = None
         ss.aborted = True
         ss.started_at = None
         ss.counted = False
-        st.success("Partie abandonnée (non comptée).")
+
+        st.success(
+            "Partie abandonnée (non comptée)."
+        )
 
 st.divider()
 
-# Aire de jeu
+# ---------- Aire de jeu ----------
 if ss.game_state is None:
-    st.info("Clique **Nouvelle partie** pour commencer.")
+    st.info(
+        "Clique sur **Nouvelle partie** pour commencer."
+    )
 else:
-    # Le jeu renvoie l'état et potentiellement un outcome ("win","loss","push", None)
-    new_state, outcome = game.render(ss.game_state)
+    new_state, outcome = game.render(
+        ss.game_state
+    )
 
-    # Si le jeu a déterminé une issue (fin de partie)
     if outcome is not None:
-        # Mettre à jour les stats une seule fois si non abandonnée
         if not ss.counted and not ss.aborted:
-            STORE.update_stats(player=ss.player_name, game=game.name, outcome=outcome)
+            STORE.update_stats(
+                player=ss.player_name,
+                game=game.name,
+                outcome=outcome
+            )
+
             STORE.log_game(
                 game=game.name,
                 player=ss.player_name,
@@ -146,22 +276,30 @@ else:
                 ended_at=datetime.utcnow().isoformat(),
                 aborted=False,
             )
+
             ss.counted = True
 
-        # Afficher le résumé + bouton rejouer
         if outcome == "win":
             st.success("✅ Victoire !")
         elif outcome == "loss":
             st.error("❌ Défaite.")
         else:
-            st.warning("➖ Égalité (push).")
+            st.warning("➖ Égalité.")
 
         if st.button("↩️ Rejouer"):
-            ss.game_state = game.start()
+            settings = None
+
+            if ss.selected_game == "Bataille":
+                settings = {
+                    "mode": ss.war_mode,
+                    "limit": ss.war_limit,
+                }
+
+            ss.game_state = game.start(settings)
             ss.started_at = datetime.utcnow().isoformat()
             ss.aborted = False
             ss.counted = False
+
             st.rerun()
     else:
-        # Partie en cours → on propage le nouvel état
         ss.game_state = new_state
