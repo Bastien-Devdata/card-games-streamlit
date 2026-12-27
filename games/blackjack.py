@@ -1,17 +1,21 @@
-# games/blackjack.py
+from typing import Optional, Tuple
+
 import streamlit as st
-from typing import Tuple, Optional
-from core.deck import Deck
+
 from core.card import Card
+from core.deck import Deck
 from core.hand import bj_total
+
 from .registry import register_game
 
-# Polyfills compat
-if not hasattr(st, "rerun") and hasattr(st, "experimental_rerun"):
-    st.rerun = st.experimental_rerun  # type: ignore[attr-defined]
-if not hasattr(st, "html"):
-    def _html(x): st.markdown(x, unsafe_allow_html=True)
-    st.html = _html  # type: ignore[attr-defined]
+
+def card_data(card: Card, owner: str) -> dict:
+    return {
+        "owner": owner,
+        "rank": card.rank.value,
+        "suit": card.suit.value,
+    }
+
 
 @register_game("Blackjack")
 class BlackjackGame:
@@ -19,144 +23,183 @@ class BlackjackGame:
 
     def rules_md(self) -> str:
         return """
-**But** : faire un total supérieur au croupier sans dépasser 21.  
-**Valeurs** : J/Q/K = 10 ; As = 1 ou 11 (au mieux).  
+**But** : faire un total supérieur au croupier sans dépasser 21.
+**Valeurs** : J/Q/K = 10 ; As = 1 ou 11 (au mieux).
 **Déroulé** :
 - Deux cartes pour toi, deux pour le croupier (une cachée).
 - Tu peux **Tirer** des cartes, ou **Arrêter**.
-- Le croupier tire jusqu’à **17** (le **17 souple** compte comme 17).
-- **Blackjack naturel (21 en 2 cartes)** : **victoire immédiate** sauf si le croupier a aussi un blackjack naturel (→ **égalité**).
+- Le croupier tire jusqu'à **17** (le **17 souple** compte comme 17).
+- **Blackjack naturel (21 en 2 cartes)** : **victoire immédiate** sauf si le croupier a aussi un blackjack naturel (égalité).
 """
 
     def start(self) -> dict:
         deck = Deck()
         player = deck.draw(2)
         dealer = deck.draw(2)
-
-        p_total, p_nat = bj_total(player)
-        d_total, d_nat = bj_total(dealer)
-
+        _, player_natural = bj_total(player)
+        _, dealer_natural = bj_total(dealer)
         state = {
             "deck": deck,
             "player": player,
             "dealer": dealer,
             "finished": False,
-            "outcome": None,      # "win","loss","push"
+            "outcome": None,
             "reveal": False,
-            "msg": None           # message informatif
+            "msg": None,
+            "analytics": {
+                "events": [],
+                "initial_player_cards": [str(card) for card in player],
+                "visible_dealer_initial_cards": [str(card) for card in dealer[1:]],
+                "drawn_cards": [],
+                "player_actions": [],
+                "blackjacks": int(player_natural) + int(dealer_natural),
+                "busts": 0,
+            },
         }
+        state["analytics"]["events"].append({
+            "event_type": "deal",
+            "cards": [
+                card_data(card, "player") for card in player
+            ] + [
+                card_data(card, "dealer") for card in dealer
+            ],
+        })
 
-        # --- Résolution immédiate du blackjack naturel au départ ---
-        if p_nat or d_nat:
-            state["reveal"] = True   # on montre la main du croupier
+        if player_natural or dealer_natural:
+            state["reveal"] = True
             state["finished"] = True
-            if p_nat and d_nat:
+            if player_natural and dealer_natural:
                 state["outcome"] = "push"
                 state["msg"] = "Blackjack naturel des deux côtés : égalité."
-            elif p_nat:
+            elif player_natural:
                 state["outcome"] = "win"
                 state["msg"] = "Blackjack naturel ! Victoire immédiate."
-            else:  # d_nat
+            else:
                 state["outcome"] = "loss"
                 state["msg"] = "Croupier blackjack naturel."
+            state["analytics"]["events"].append({
+                "event_type": "natural_result",
+                "outcome": state["outcome"],
+            })
         return state
 
-    # ---------- helpers UI ----------
-    def _render_hand(self, label: str, cards: list[Card], hide_first: bool = False):
+    @staticmethod
+    def _render_hand(
+        label: str,
+        cards: list[Card],
+        hide_first: bool = False,
+    ) -> None:
         st.markdown(f"**{label}**")
         cols = st.columns(max(1, len(cards)))
-        for i, c in enumerate(cards):
-            with cols[min(i, len(cols)-1)]:
-                if hide_first and i == 0:
+        for index, card in enumerate(cards):
+            with cols[min(index, len(cols) - 1)]:
+                if hide_first and index == 0:
                     st.html("<div class='card back'>🂠</div>")
                 else:
-                    suit = c.suit.value
-                    rank = c.rank.value
-                    suit_class = "red" if suit in {"♥","♦"} else "black"
+                    suit = card.suit.value
+                    rank = card.rank.value
+                    suit_class = "red" if suit in {"♥", "♦"} else "black"
                     st.html(f"<div class='card {suit_class}'>{suit}{rank}</div>")
 
-    def _dealer_play(self, state: dict):
+    @staticmethod
+    def _dealer_play(state: dict) -> None:
         deck: Deck = state["deck"]
         dealer: list[Card] = state["dealer"]
         total, _ = bj_total(dealer)
-        # croupier tire jusqu’à 17 (soft 17 = 17)
         while total < 17:
-            dealer += deck.draw(1)
+            drawn = deck.draw(1)
+            dealer += drawn
+            state["analytics"]["events"].append({
+                "event_type": "dealer_draw",
+                "cards": [card_data(card, "dealer") for card in drawn],
+            })
             total, _ = bj_total(dealer)
         state["dealer"] = dealer
 
-    def _resolve(self, state: dict):
-        p_total, p_nat = bj_total(state["player"])
-        d_total, d_nat = bj_total(state["dealer"])
-        if p_total > 21:
+    @staticmethod
+    def _resolve(state: dict) -> None:
+        player_total, player_natural = bj_total(state["player"])
+        dealer_total, dealer_natural = bj_total(state["dealer"])
+
+        if player_total > 21:
             state["outcome"] = "loss"
-        elif d_total > 21:
+        elif dealer_total > 21:
+            state["analytics"]["busts"] += 1
             state["outcome"] = "win"
+        elif player_total > dealer_total:
+            state["outcome"] = "win"
+        elif player_total < dealer_total:
+            state["outcome"] = "loss"
+        elif player_natural and not dealer_natural:
+            state["outcome"] = "win"
+        elif dealer_natural and not player_natural:
+            state["outcome"] = "loss"
         else:
-            if p_total > d_total:
-                state["outcome"] = "win"
-            elif p_total < d_total:
-                state["outcome"] = "loss"
-            else:
-                # égalité
-                if p_nat and not d_nat:
-                    state["outcome"] = "win"
-                elif d_nat and not p_nat:
-                    state["outcome"] = "loss"
-                else:
-                    state["outcome"] = "push"
+            state["outcome"] = "push"
+
         state["finished"] = True
         state["reveal"] = True
 
-    # ---------- rendu principal ----------
     def render(self, state: dict) -> Tuple[dict, Optional[str]]:
-        # Affichage des mains (selon l'état courant)
-        p_total, _ = bj_total(state["player"])
-        d_total, _ = bj_total(state["dealer"])
+        player_total, _ = bj_total(state["player"])
+        dealer_total, _ = bj_total(state["dealer"])
 
-        # Croupier
-        self._render_hand("Croupier", state["dealer"], hide_first=not state["reveal"])
+        self._render_hand(
+            "Croupier",
+            state["dealer"],
+            hide_first=not state["reveal"],
+        )
         if state["reveal"]:
-            st.caption(f"Total croupier : **{d_total}**")
+            st.caption(f"Total croupier : **{dealer_total}**")
+
         st.write("")
+        self._render_hand("Toi", state["player"])
+        st.caption(f"Ton total : **{player_total}**")
 
-        # Joueur
-        self._render_hand("Toi", state["player"], hide_first=False)
-        st.caption(f"Ton total : **{p_total}**")
-
-        # Message d’info (blackjack naturel, etc.)
         if state.get("msg"):
             st.info(state["msg"])
 
-        st.write("")
-        outcome: Optional[str] = None
-
-        # Si la partie est déjà finie (ex. blackjack naturel), retourner l’issue
         if state["finished"]:
             return state, state["outcome"]
 
-        # Actions tant que la partie n'est pas finie
-        c1, c2 = st.columns(2)
-
-        # --- Tirer ---
-        with c1:
-            if st.button("🃏 Tirer"):
-                state["player"] += state["deck"].draw(1)
-                p_total, _ = bj_total(state["player"])
-                if p_total > 21:
+        draw_col, stand_col = st.columns(2)
+        with draw_col:
+            if st.button("Tirer"):
+                drawn = state["deck"].draw(1)
+                state["player"] += drawn
+                state["analytics"]["player_actions"].append("tirer")
+                state["analytics"]["drawn_cards"].extend(
+                    [str(card) for card in drawn]
+                )
+                state["analytics"]["events"].append({
+                    "event_type": "player_draw",
+                    "cards": [card_data(card, "player") for card in drawn],
+                })
+                player_total, _ = bj_total(state["player"])
+                if player_total > 21:
+                    state["analytics"]["busts"] += 1
                     state["reveal"] = True
                     self._dealer_play(state)
                     self._resolve(state)
-                    st.rerun()
-                else:
-                    st.rerun()
+                    state["analytics"]["events"].append({
+                        "event_type": "result",
+                        "outcome": state["outcome"],
+                    })
+                st.rerun()
 
-        # --- Arrêter ---
-        with c2:
-            if st.button("✋ Arrêter"):
+        with stand_col:
+            if st.button("Arrêter"):
+                state["analytics"]["player_actions"].append("arrêter")
                 state["reveal"] = True
                 self._dealer_play(state)
                 self._resolve(state)
+                state["analytics"]["events"].append({
+                    "event_type": "player_stand",
+                })
+                state["analytics"]["events"].append({
+                    "event_type": "result",
+                    "outcome": state["outcome"],
+                })
                 st.rerun()
 
-        return state, outcome
+        return state, None

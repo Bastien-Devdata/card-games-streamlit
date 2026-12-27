@@ -1,18 +1,23 @@
+from typing import List, Optional, Tuple
+
 import streamlit as st
 
-from typing import Tuple, Optional, List
-
-from core.deck import Deck
 from core.card import Card, RANK_ORDER
+from core.deck import Deck
+
 from .registry import register_game
 
 
 def rank_strength(card: Card) -> int:
-    """
-    Ordre de force :
-    As > Roi > Dame > Valet > 10 > ... > 2
-    """
     return RANK_ORDER.index(card.rank.value)
+
+
+def card_data(card: Card, owner: str) -> dict:
+    return {
+        "owner": owner,
+        "rank": card.rank.value,
+        "suit": card.suit.value,
+    }
 
 
 @register_game("Bataille")
@@ -37,83 +42,65 @@ class WarGame:
 
     def start(self, settings=None) -> dict:
         settings = settings or {}
-
         deck = Deck()
         half = len(deck) // 2
-
         return {
             "p_deck": deck.cards[:half],
             "b_deck": deck.cards[half:],
             "pile": [],
-
             "finished": False,
             "outcome": None,
-
             "tricks": 0,
             "player_tricks": 0,
             "bot_tricks": 0,
-
             "player_score": 0,
             "bot_score": 0,
-
-            "mode": settings.get(
-                "mode",
-                "Classique : toutes les cartes"
-            ),
+            "mode": settings.get("mode", "Classique : toutes les cartes"),
             "limit": int(settings.get("limit", 20)),
+            "analytics": {
+                "turns": 0,
+                "battles": 0,
+                "events": [{
+                    "event_type": "deal",
+                    "cards": [
+                        card_data(card, "player") for card in deck.cards[:half]
+                    ] + [
+                        card_data(card, "bot") for card in deck.cards[half:]
+                    ],
+                }]
+            },
         }
+
+    @staticmethod
+    def _render_card(card: Card) -> None:
+        suit = card.suit.value
+        suit_class = "red" if suit in {"♥", "♦"} else "black"
+        st.html(f"<div class='card {suit_class}'>{suit}{card.rank.value}</div>")
 
     def _render_stack(
         self,
         label: str,
         stack: List[Card],
-        hide_top: bool = False
-    ):
-        st.markdown(
-            f"**{label}** — cartes : {len(stack)}"
-        )
-
-        if stack:
-            top = stack[-1]
-
-            if hide_top:
-                st.html(
-                    "<div class='card back'>🂠</div>"
-                )
-            else:
-                suit = top.suit.value
-                rank = top.rank.value
-
-                suit_class = (
-                    "red"
-                    if suit in {"♥", "♦"}
-                    else "black"
-                )
-
-                st.html(
-                    f"<div class='card {suit_class}'>"
-                    f"{suit}{rank}"
-                    f"</div>"
-                )
-        else:
+        hide_top: bool = False,
+    ) -> None:
+        st.markdown(f"**{label}** — cartes : {len(stack)}")
+        if not stack:
             st.caption("_Épuisé_")
+        elif hide_top:
+            st.html("<div class='card back'>🂠</div>")
+        else:
+            self._render_card(stack[-1])
 
+    @staticmethod
     def _take(
-        self,
         winner_stack: List[Card],
         pile: List[Card],
         state: dict,
-        winner: str
-    ):
-        """
-        Le gagnant récupère toutes les cartes du pli.
-        """
-
+        winner: str,
+    ) -> None:
         winner_stack[:0] = pile[:]
         pile.clear()
-
         state["tricks"] += 1
-
         if winner == "player":
             state["player_tricks"] += 1
             state["player_score"] += 1
@@ -121,219 +108,166 @@ class WarGame:
             state["bot_tricks"] += 1
             state["bot_score"] += 1
 
+    @staticmethod
     def _check_special_victory(
-        self,
         state: dict,
-        p: List[Card],
-        b: List[Card]
+        player: List[Card],
+        bot: List[Card],
     ) -> Optional[str]:
         mode = state["mode"]
         limit = state["limit"]
 
-        # Mode : premier à gagner X plis
         if mode == "Premier à gagner X plis":
             if state["player_tricks"] >= limit:
                 return "win"
-
             if state["bot_tricks"] >= limit:
                 return "loss"
 
-        # Mode : score à atteindre
         if mode == "Score à atteindre":
             if state["player_score"] >= limit:
                 return "win"
-
             if state["bot_score"] >= limit:
                 return "loss"
 
-        # Mode : plus de cartes après X plis
         if (
             mode == "Plus de cartes après un nombre de plis"
             and state["tricks"] >= limit
         ):
-            if len(p) > len(b):
+            if len(player) > len(bot):
                 return "win"
-
-            if len(b) > len(p):
+            if len(bot) > len(player):
                 return "loss"
-
             return "push"
 
         return None
 
-    def render(
+    def _finish_from_card_counts(
         self,
-        state: dict
-    ) -> Tuple[dict, Optional[str]]:
-        p = state["p_deck"]
-        b = state["b_deck"]
+        state: dict,
+        player: List[Card],
+        bot: List[Card],
+    ) -> Optional[str]:
+        if player and bot:
+            return None
+
+        state["finished"] = True
+        if len(player) > len(bot):
+            state["outcome"] = "win"
+        elif len(bot) > len(player):
+            state["outcome"] = "loss"
+        else:
+            state["outcome"] = "push"
+        return state["outcome"]
+
+    def render(self, state: dict) -> Tuple[dict, Optional[str]]:
+        player = state["p_deck"]
+        bot = state["b_deck"]
         pile = state["pile"]
 
-        # Compteurs
-        st.metric(
-            "Plis joués",
-            state.get("tricks", 0)
-        )
-
-        col1, col2 = st.columns(2)
-
-        with col1:
-            self._render_stack(
-                "Toi",
-                p,
-                hide_top=True
-            )
-
-        with col2:
-            self._render_stack(
-                "Bot",
-                b,
-                hide_top=True
-            )
+        st.metric("Plis joués", state.get("tricks", 0))
+        player_col, bot_col = st.columns(2)
+        with player_col:
+            self._render_stack("Toi", player, hide_top=True)
+        with bot_col:
+            self._render_stack("Bot", bot, hide_top=True)
 
         st.write(
-            f"Plis gagnés — **Toi : "
-            f"{state['player_tricks']}** | "
+            f"Plis gagnés — **Toi : {state['player_tricks']}** | "
             f"**Bot : {state['bot_tricks']}**"
         )
-
         st.write(
-            f"Score — **Toi : "
-            f"{state['player_score']}** | "
+            f"Score — **Toi : {state['player_score']}** | "
             f"**Bot : {state['bot_score']}**"
         )
+        st.caption(f"Mode : {state['mode']} | Objectif : {state['limit']}")
 
-        st.caption(
-            f"Mode : {state['mode']} "
-            f"| Objectif : {state['limit']}"
-        )
-
-        st.write("")
-
-        # Partie déjà terminée
         if state["finished"]:
             return state, state["outcome"]
 
-        # Bouton pour jouer
-        if st.button("🎴 Jouer le pli"):
-            # Vérification du mode spécial avant de jouer
-            special_outcome = self._check_special_victory(
-                state,
-                p,
-                b
-            )
+        if not st.button("Jouer le pli"):
+            return state, None
 
-            if special_outcome is not None:
-                state["finished"] = True
-                state["outcome"] = special_outcome
-                return state, special_outcome
+        special_outcome = self._check_special_victory(state, player, bot)
+        if special_outcome is not None:
+            state["finished"] = True
+            state["outcome"] = special_outcome
+            state["analytics"]["events"].append({
+                "event_type": "result",
+                "outcome": special_outcome,
+            })
+            return state, special_outcome
 
-            # Mode classique ou fin naturelle
-            if not p or not b:
-                state["finished"] = True
+        if not player or not bot:
+            natural_outcome = self._finish_from_card_counts(state, player, bot)
+            if natural_outcome is not None:
+                state["analytics"]["events"].append({
+                    "event_type": "result",
+                    "outcome": natural_outcome,
+                })
+                return state, natural_outcome
 
-                if len(p) > len(b):
-                    state["outcome"] = "win"
-                elif len(b) > len(p):
-                    state["outcome"] = "loss"
-                else:
-                    state["outcome"] = "push"
+        player_card = player.pop()
+        bot_card = bot.pop()
+        pile.extend([player_card, bot_card])
+        trick_result = "tie"
+        if rank_strength(player_card) < rank_strength(bot_card):
+            trick_result = "player"
+        elif rank_strength(player_card) > rank_strength(bot_card):
+            trick_result = "bot"
 
-                return state, state["outcome"]
+        trick_cards = [
+            card_data(player_card, "player"),
+            card_data(bot_card, "bot"),
+        ]
 
-            # Chaque joueur retourne une carte
-            p_card = p.pop()
-            b_card = b.pop()
+        st.markdown("### Cartes révélées")
+        player_col, bot_col = st.columns(2)
+        with player_col:
+            self._render_card(player_card)
+        with bot_col:
+            self._render_card(bot_card)
 
-            pile.extend([p_card, b_card])
+        if rank_strength(player_card) < rank_strength(bot_card):
+            self._take(player, pile, state, "player")
+        elif rank_strength(player_card) > rank_strength(bot_card):
+            self._take(bot, pile, state, "bot")
+        else:
+            state["analytics"]["battles"] += 1
+            for _ in range(2):
+                if player:
+                    battle_card = player.pop()
+                    pile.append(battle_card)
+                    trick_cards.append(card_data(battle_card, "player"))
+                if bot:
+                    battle_card = bot.pop()
+                    pile.append(battle_card)
+                    trick_cards.append(card_data(battle_card, "bot"))
 
-            # Affichage des cartes
-            st.markdown("### Cartes révélées")
+        state["analytics"]["turns"] += 1
+        state["analytics"]["events"].append({
+            "event_type": "trick",
+            "trick": state["tricks"],
+            "winner": trick_result,
+            "cards": trick_cards,
+        })
 
-            c1, c2 = st.columns(2)
+        special_outcome = self._check_special_victory(state, player, bot)
+        if special_outcome is not None:
+            state["finished"] = True
+            state["outcome"] = special_outcome
+            state["analytics"]["events"].append({
+                "event_type": "result",
+                "outcome": special_outcome,
+            })
+            return state, special_outcome
 
-            with c1:
-                suit = p_card.suit.value
-                rank = p_card.rank.value
-                cls = (
-                    "red"
-                    if suit in {"♥", "♦"}
-                    else "black"
-                )
-
-                st.html(
-                    f"<div class='card {cls}'>"
-                    f"{suit}{rank}"
-                    f"</div>"
-                )
-
-            with c2:
-                suit = b_card.suit.value
-                rank = b_card.rank.value
-                cls = (
-                    "red"
-                    if suit in {"♥", "♦"}
-                    else "black"
-                )
-
-                st.html(
-                    f"<div class='card {cls}'>"
-                    f"{suit}{rank}"
-                    f"</div>"
-                )
-
-            # Comparaison des cartes
-            player_strength = rank_strength(p_card)
-            bot_strength = rank_strength(b_card)
-
-            if player_strength < bot_strength:
-                self._take(
-                    p,
-                    pile,
-                    state,
-                    "player"
-                )
-
-            elif player_strength > bot_strength:
-                self._take(
-                    b,
-                    pile,
-                    state,
-                    "bot"
-                )
-
-            else:
-                # Bataille
-                for _ in range(2):
-                    if p:
-                        pile.append(p.pop())
-
-                    if b:
-                        pile.append(b.pop())
-
-            # Vérification des modes de victoire
-            special_outcome = self._check_special_victory(
-                state,
-                p,
-                b
-            )
-
-            if special_outcome is not None:
-                state["finished"] = True
-                state["outcome"] = special_outcome
-                return state, special_outcome
-
-            # Vérification du mode classique
-            if not p or not b:
-                state["finished"] = True
-
-                if len(p) > len(b):
-                    state["outcome"] = "win"
-                elif len(b) > len(p):
-                    state["outcome"] = "loss"
-                else:
-                    state["outcome"] = "push"
-
-                return state, state["outcome"]
+        if not player or not bot:
+            natural_outcome = self._finish_from_card_counts(state, player, bot)
+            if natural_outcome is not None:
+                state["analytics"]["events"].append({
+                    "event_type": "result",
+                    "outcome": natural_outcome,
+                })
+                return state, natural_outcome
 
         return state, None
